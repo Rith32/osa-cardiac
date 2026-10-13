@@ -139,11 +139,84 @@ def fig_rates(trig: dict, out: Path):
     ax.axvline(1, color=INK2, lw=1, ls="--")
     ax.set_yticks(y, labels, fontsize=9)
     ax.set_xscale("log")
+    from matplotlib.ticker import FixedLocator, NullFormatter, ScalarFormatter
+    ax.xaxis.set_major_locator(FixedLocator([0.5, 0.75, 1, 1.25, 1.5, 2, 3]))
+    ax.xaxis.set_major_formatter(ScalarFormatter())
+    ax.xaxis.set_minor_formatter(NullFormatter())
     ax.set_xlabel("Rate ratio vs. apnea-free sleep (95% CI, log scale)", color=INK, fontsize=10)
     ax.set_title("Ectopic beats in the 90 s after an apnea", color=INK, fontsize=11, loc="left")
     ax.spines[["top", "right"]].set_visible(False)
     ax.tick_params(colors=INK2)
     ax.grid(axis="x", color=GRID, lw=0.8)
+    fig.tight_layout()
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+def _evidence(p: float) -> str:
+    return ("strong evidence" if p < 0.001 else "moderate evidence" if p < 0.01 else
+            "weak evidence" if p < 0.05 else "no reliable evidence")
+
+
+def conclusions(trig, ev, corr, by_osa, n_nights) -> list[str]:
+    """Plain-language statements; wording is tied to p-values / CIs so it never overclaims."""
+    out = []
+    for o, name in (("n_v", "ventricular ectopic beats"), ("n_s", "supraventricular ectopic beats")):
+        r = trig.get(o, {}).get("main", {}).get("exposed")
+        if r:
+            out.append(f"- **Apneas and {name}:** in the 90 s after an apnea the rate is "
+                       f"{r['rate_ratio']:.2f}x that of apnea-free sleep in the same person "
+                       f"(95% CI {r['ci95'][0]:.2f}-{r['ci95'][1]:.2f}, p={r['p']:.2g}): {_evidence(r['p'])}"
+                       + (" (supraventricular detection is less reliable; treat as exploratory)."
+                          if o == "n_s" else "."))
+    em = trig.get("n_ect", {}).get("effect_modifiers", {})
+    for k, name in (("after_arousal", "an EEG arousal at the end of the apnea"),
+                    ("after_desat4", "an oxygen drop of 4 % or more")):
+        if k in em:
+            r = em[k]
+            out.append(f"- **Does {name} add risk?** extra rate ratio {r['rate_ratio']:.2f} "
+                       f"(95% CI {r['ci95'][0]:.2f}-{r['ci95'][1]:.2f}, p={r['p']:.2g}): {_evidence(r['p'])}.")
+    nn, base = ev.get("EventNet: HR + EEG + SpO2"), ev.get("prior ectopy only (logistic)")
+    if nn and base:
+        d = ev["EventNet vs prior ectopy only"]
+        e = ev["EEG adds to EventNet"]
+        out.append(f"- **Predicting post-apnea ectopy:** EventNet AUROC {nn['auroc']:.2f} vs "
+                   f"{base['auroc']:.2f} using only the person's recent ectopy "
+                   f"(difference {d['delta']:+.3f}, 95% CI {d['ci95'][0]:+.3f} to {d['ci95'][1]:+.3f}). "
+                   + ("The physiological signals add predictive value." if d['ci95'][0] > 0 else
+                      "Who has ectopy at all explains most of the prediction; the signals add little.")
+                   + f" EEG contribution: {e['delta']:+.3f} (95% CI {e['ci95'][0]:+.3f} to {e['ci95'][1]:+.3f}).")
+    for key, name in (("heart_risk ~ t90", "time with SpO2 < 90 %"), ("heart_risk ~ oahi", "obstructive AHI")):
+        r = corr.get(key)
+        if r:
+            out.append(f"- **Heart-disease rhythm signature vs {name}:** Spearman rho {r['rho']:.2f} "
+                       f"(p={r['p']:.2g}, n={r['n']}): {_evidence(r['p'])}.")
+    out.append("- **Not established here:** causation, long-term cardiac events, or anything about "
+               "individual patients. The sleep cohort has no age/sex or outcome data (age could "
+               "drive both hypoxia and HRV), and the heart-risk model was trained on Holter "
+               "recordings, not sleep studies. SHHS outcome data is needed to test real events.")
+    return out
+
+
+def fig_risk_by_osa(subj, out: Path):
+    import matplotlib.pyplot as plt
+    d = subj.dropna(subset=["heart_risk", "osa"])
+    groups = [g.heart_risk.to_numpy() for _, g in d.groupby("osa", observed=True)]
+    labels = [str(k) for k, _ in d.groupby("osa", observed=True)]
+    fig, ax = plt.subplots(figsize=(6.5, 3.4))
+    bp = ax.boxplot(groups, widths=0.5, patch_artist=True, showfliers=False,
+                    medianprops={"color": INK, "lw": 1.5})
+    for b in bp["boxes"]:
+        b.set(facecolor=SERIES[0], alpha=0.35, edgecolor=INK2)
+    rng = np.random.default_rng(0)
+    for i, g in enumerate(groups):
+        ax.scatter(i + 1 + rng.uniform(-0.15, 0.15, len(g)), g, s=8, color=SERIES[0], alpha=0.6, lw=0)
+    ax.set_xticks(range(1, len(labels) + 1), [f"{l}\n(n={len(g)})" for l, g in zip(labels, groups)], fontsize=9)
+    ax.set_ylabel("Heart-disease rhythm score", color=INK, fontsize=10)
+    ax.set_title("Night-time heart-rhythm signature by OSA severity", color=INK, fontsize=11, loc="left")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.tick_params(colors=INK2)
+    ax.grid(axis="y", color=GRID, lw=0.8)
     fig.tight_layout()
     fig.savefig(out, dpi=200)
     plt.close(fig)
@@ -232,8 +305,12 @@ def main():
     (out / "eventnet.json").write_text(json.dumps(ev, indent=2, default=float))
 
     # ---- summary ---------------------------------------------------------------
+    fig_risk_by_osa(subj, out / "fig_heart_risk_by_osa.png")
+    concl = conclusions(trig, ev, corr, by_osa, len(nights))
+    print("\nConclusions:\n" + "\n".join(concl))
     md = [f"# Sleep apnea → nocturnal arrhythmia → heart-disease signature ({a.dataset})", "",
-          f"{len(nights)} nights.", "", "## Arrhythmia burden and heart-risk score by OSA severity", "",
+          f"{len(nights)} nights.", "", "## Conclusions (generated from the statistics below)", "",
+          *concl, "", "## Arrhythmia burden and heart-risk score by OSA severity", "",
           by_osa.round(3).to_markdown() if hasattr(by_osa, "to_markdown") else by_osa.round(3).to_string(),
           "", "```json", json.dumps(corr, indent=2), "```", "", "## Triggering (rate ratios)", "",
           "```json", json.dumps(trig, indent=2, default=float), "```", "", "## EventNet", "",

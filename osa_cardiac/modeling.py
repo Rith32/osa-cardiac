@@ -47,7 +47,10 @@ COMPARISONS = [
 
 def columns_for(df: pd.DataFrame, set_name: str) -> list[str]:
     pre = FEATURE_SETS[set_name]
-    return [c for c in df.columns if c.startswith(pre) and c not in ("eeg_valid", "ecg_valid")]
+    # eeg_log_total is absolute EEG amplitude, which depends on the recording device and
+    # breaks transfer to other hospitals; relative band powers carry the physiology
+    skip = ("eeg_valid", "ecg_valid", "eeg_log_total")
+    return [c for c in df.columns if c.startswith(pre) and c not in skip]
 
 
 def make_model(kind: str, task: str):
