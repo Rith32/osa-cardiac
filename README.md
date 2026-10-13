@@ -1,50 +1,67 @@
 # osa-cardiac
 
-Two models that read a night of EEG + ECG (from a sleep study) and predict:
+Machine-learning models that connect **obstructive sleep apnea** to **heart health**,
+using the EEG + ECG (+ SpO2) recorded during a sleep study.
 
-1. **cardiac_response**: for each obstructive apnea/hypopnea, the probability that the heart
-   reacts with a *large* heart-rate surge (top third of ΔHR, ≈ ≥ 8 bpm), using only the
-   60 s **before** the event starts.
-2. **apnea_forecast**: every 10 s during sleep, the probability that an apnea/hypopnea
-   starts in the **next 30 s**.
+| Model | Type | What it does |
+|---|---|---|
+| **BeatNet** | 1-D CNN (neural network) | labels every heartbeat as normal / supraventricular ectopic / ventricular ectopic |
+| **AFNet** | 1-D CNN | flags atrial fibrillation from 64-beat RR sequences |
+| rules | clinical definitions | pauses (RR > 2 s), bradycardia runs (< 40 bpm for ≥ 10 beats) |
+| **EventNet** | multimodal 1-D CNN | from HR, 5 EEG bands and SpO2 in the 90 s up to the end of an apnea, predicts an ectopic beat in the next 90 s |
+| **heart_risk** | regularised logistic regression | night-time heart-rhythm signature of heart failure / sudden cardiac death, applied to sleep-study patients |
+| cardiac_response | gradient boosting / logistic regression | predicts a large heart-rate surge after an apnea |
+| apnea_forecast | gradient boosting / logistic regression | predicts an apnea starting in the next 30 s |
 
-## Run it
+Neural networks are used where they learn from raw waveforms with many labelled examples
+(heartbeats, RR sequences, event sequences). Where the data is ~100 people described by
+~10–30 numbers (heart_risk), simpler models are more reliable and are compared against an
+MLP and gradient boosting.
+
+## Pipeline
 
 ```bash
-pip install -r requirements.txt
-python scripts/prepare_data.py challenge2018 --n 994 --delete_raw  # download + cache (~1.5 h, ~1.5 GB)
-python scripts/prepare_data.py slpdb                               # second dataset for external testing
-python scripts/train_model.py                                      # trains both models -> models/
-python scripts/external_test.py --dataset slpdb                    # test on unseen dataset
-python scripts/predict.py tr03-0005                                # predictions/<record>_*.csv
+pip install -r requirements.txt torch
+
+# data (open; downloaded from PhysioNet's AWS mirror)
+python scripts/prepare_data.py challenge2018 --n 994 --delete_raw   # 994 sleep studies (EEG, ECG, SpO2, scored apneas)
+python scripts/prepare_data.py slpdb                               # second sleep dataset (external test)
+python scripts/prepare_data.py cardiac                             # arrhythmia + heart-disease databases
+
+# models
+python scripts/train_arrhythmia.py      # BeatNet + AFNet, tested on new patients / hospitals
+python scripts/train_heart_risk.py      # heart-disease signature (heart failure, sudden cardiac death vs healthy)
+python scripts/annotate_arrhythmias.py  # run BeatNet/AFNet over every sleep study
+python scripts/train_model.py           # cardiac_response + apnea_forecast
+
+# analyses
+python scripts/run_cardiac_study.py     # apnea -> arrhythmia triggering, EventNet, heart risk vs OSA severity
+python scripts/external_test.py --dataset slpdb
+python scripts/predict.py tr03-0005     # per-night predictions -> predictions/
 ```
 
-Optional: `scripts/run_study.py` runs the full EEG-only vs ECG-only vs EEG+ECG comparison,
-`scripts/validate_qrs.py` checks the heartbeat detector against expert annotations,
-and `python tests/test_smoke.py` runs the smoke tests.
+Speed-up: run `prepare_data.py challenge2018 ... --shard 0/3` (and `1/3`, `2/3`) in parallel.
 
-## How it works
+## Datasets
 
-```
-raw EEG + ECG (+ SpO2)
-  → heartbeat detection → heart-rate series        (osa_cardiac/signals.py)
-  → EEG band powers (delta, theta, alpha, sigma, beta)
-  → ~30 features from the 60 s window              (osa_cardiac/features.py)
-      EEG: relative band power, alpha/delta, beta/alpha, change across the window
-      ECG: mean HR, HR slope/range, SDNN, RMSSD, pNN50
-      context: sleep stage, time of night, events in the last 10 min
-  → gradient-boosted trees (or logistic regression)  (osa_cardiac/modeling.py)
-```
-
-Evaluation is split by **subject**, so a person's data is never in both training and test.
-Thresholds come only from training folds, and confidence intervals resample subjects.
-
-## Data
-
-| Dataset | Use | Access |
+| Dataset | Content | Use |
 |---|---|---|
-| PhysioNet/CinC Challenge 2018 (994 nights) | training | open, auto-downloaded |
-| MIT-BIH SLPDB (16 subjects) | external test | open, auto-downloaded |
-| SHHS / MESA via NSRR | larger external test (optional) | request at sleepdata.org, then `prepare_data.py nsrr` |
+| PhysioNet/CinC Challenge 2018 | 994 PSGs, exact apnea onsets, SpO2 | main sleep cohort |
+| MIT-BIH SLPDB | 16 PSGs with expert beat labels | QRS + BeatNet test on sleep ECG |
+| MIT-BIH Arrhythmia (DS1/DS2) | 48 records, every beat labelled | BeatNet train / test on new patients |
+| St Petersburg INCART | 75 12-lead records | BeatNet test, new hospital/device |
+| MIT-BIH AF + Arrhythmia rhythms | AF episodes | AFNet |
+| NSR, NSR2 / CHF, CHF2 / SDDB | healthy, heart failure, sudden cardiac death (Holter) | heart_risk |
+| SHHS (NSRR, request access) | 5,800 PSGs with long-term cardiovascular outcomes | the real outcome test (loader included) |
 
-`legacy/` holds the original SLPDB CNN pipeline.
+## Safeguards
+
+- Every split is by person: no one is in both training and test.
+- Every model is tested on data from a different hospital or database (INCART, SLPDB, nsrdb).
+- Arrhythmia triggering is a within-person comparison (each person is their own control).
+- Noisy beats are excluded, so movement artefact can't pass as ectopy.
+- Segments with AF are dropped from the ectopy counts.
+- heart_risk is checked for age confounding and for recording-source artefacts (same-lab comparison).
+- Sudden-death Holters are cut 2 h before the arrest.
+
+See `results/` after running for metrics; `legacy/` holds the original SLPDB CNN pipeline.

@@ -28,12 +28,18 @@ from pathlib import Path
 
 import numpy as np
 
-from .signals import detect_rpeaks, eeg_bandpower_on_grid, hr_on_grid, spo2_on_grid
+from math import gcd
+
+from scipy.signal import resample_poly
+
+from .signals import (bandpass, detect_rpeaks, eeg_bandpower_on_grid, fill_nans, hr_on_grid,
+                      spo2_on_grid)
 
 EPOCH_S = 30.0
 STAGE_CODES = {"W": 0, "N1": 1, "N2": 2, "N3": 3, "N4": 3, "R": 4, "REM": 4}
 EVENT_TYPES = ("obstructive", "mixed", "hypopnea", "central", "other")
 CACHE_VERSION = 1
+ECG_FS = 125                        # stored ECG rate for beat classification (= SHHS ECG rate)
 
 
 @dataclass
@@ -54,9 +60,12 @@ class Night:
     ar_onset: np.ndarray
     ar_end: np.ndarray
     meta: dict = field(default_factory=dict)
+    ecg: np.ndarray | None = field(default=None, repr=False)   # ECG_FS, saved separately
 
     def save(self, path: Path) -> None:
-        d = {k: getattr(self, k) for k in self.__dataclass_fields__ if k != "meta"}
+        if self.ecg is not None:
+            save_ecg(ecg_path(path), self.ecg)
+        d = {k: getattr(self, k) for k in self.__dataclass_fields__ if k not in ("meta", "ecg")}
         d.update({f"meta_{k}": v for k, v in self.meta.items()})
         d["cache_version"] = CACHE_VERSION
         np.savez_compressed(path, **d)
@@ -64,13 +73,33 @@ class Night:
     @classmethod
     def load(cls, path: Path) -> "Night":
         z = np.load(path, allow_pickle=False)
-        kw = {k: z[k] for k in cls.__dataclass_fields__ if k != "meta"}
+        kw = {k: z[k] for k in cls.__dataclass_fields__ if k not in ("meta", "ecg")}
         for k in ("dataset", "record", "subject"):
             kw[k] = str(kw[k])
         for k in ("duration_s", "event_resolution_s"):
             kw[k] = float(kw[k])
         kw["meta"] = {k[5:]: z[k].item() for k in z.files if k.startswith("meta_")}
         return cls(**kw)
+
+
+def to_ecg_fs(ecg: np.ndarray, fs: float) -> np.ndarray:
+    """Band-pass 0.5-40 Hz and resample to ECG_FS (SHHS's ECG rate) for the beat classifier."""
+    x = bandpass(fill_nans(ecg), fs, 0.5, 40.0)
+    up, down = ECG_FS, int(round(fs))
+    g = gcd(up, down)
+    return resample_poly(x, up // g, down // g).astype(np.float16)
+
+
+def ecg_path(night_path: Path) -> Path:
+    return Path(night_path).with_name(Path(night_path).stem + ".ecg.npz")
+
+
+def save_ecg(path: Path, ecg: np.ndarray) -> None:
+    np.savez_compressed(path, ecg=ecg, fs=ECG_FS)
+
+
+def load_ecg(night_path: Path) -> np.ndarray:
+    return np.load(ecg_path(night_path))["ecg"].astype(np.float32)
 
 
 def _pick(names: list[str], prefs: list[str]) -> int | None:
@@ -91,6 +120,7 @@ def _pick(names: list[str], prefs: list[str]) -> int | None:
 def _build_night(dataset, record, subject, duration_s, res, eeg, eeg_fs, ecg, ecg_fs,
                  spo2, spo2_fs, stages, events, arousals, ref_beats=None, meta=None) -> Night:
     beats = ref_beats if ref_beats is not None else detect_rpeaks(ecg, ecg_fs)
+    ecg_store = to_ecg_fs(ecg, ecg_fs)
     bp, _ = eeg_bandpower_on_grid(eeg, eeg_fs, duration_s)
     sp = (spo2_on_grid(spo2, spo2_fs, duration_s) if spo2 is not None
           else np.full(len(bp), np.nan, np.float32))
@@ -104,7 +134,7 @@ def _build_night(dataset, record, subject, duration_s, res, eeg, eeg_fs, ecg, ec
         beats=np.asarray(beats, float), stages=np.asarray(stages, np.int8),
         ev_onset=ev[:, 0].astype(float), ev_end=ev[:, 1].astype(float),
         ev_type=ev[:, 2].astype(str) if len(ev) else np.array([], "<U12"),
-        ar_onset=ar[:, 0], ar_end=ar[:, 1], meta=meta or {})
+        ar_onset=ar[:, 0], ar_end=ar[:, 1], meta=meta or {}, ecg=ecg_store)
 
 
 # --------------------------------------------------------------------------- #
@@ -316,5 +346,9 @@ def cache_path(cache_dir: Path, dataset: str, record: str) -> Path:
     return p / f"{record}.npz"
 
 
+def night_files(cache_dir: Path, dataset: str) -> list[Path]:
+    return [p for p in sorted((Path(cache_dir) / dataset).glob("*.npz")) if not p.name.endswith(".ecg.npz")]
+
+
 def load_cached(cache_dir: Path, dataset: str) -> list[Night]:
-    return [Night.load(p) for p in sorted((Path(cache_dir) / dataset).glob("*.npz"))]
+    return [Night.load(p) for p in night_files(cache_dir, dataset)]
