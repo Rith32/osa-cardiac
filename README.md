@@ -18,7 +18,21 @@ Neural networks are used where they learn from raw waveforms with many labelled 
 ~10–30 numbers (heart_risk), simpler models are more reliable and are compared against an
 MLP and gradient boosting.
 
-## Pipeline
+Plain-language overview and results: [SUMMARY.md](SUMMARY.md).
+
+## One command / one object
+
+```bash
+python scripts/run_all.py            # download, train everything, run all analyses (--quick for a test run)
+python scripts/analyze.py tr03-0005  # full report for one night
+```
+
+```python
+from osa_cardiac.pipeline import OSACardiacModel
+report = OSACardiacModel().analyze_record("tr03-0005")
+```
+
+## Pipeline (individual steps)
 
 ```bash
 pip install -r requirements.txt torch
