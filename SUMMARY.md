@@ -1,4 +1,4 @@
-# Sleep apnea and the heart: plain-language summary
+# Sleep apnea and the heart
 
 ## What this project does
 
