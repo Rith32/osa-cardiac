@@ -49,6 +49,40 @@ def test_event_response_is_measured():
     assert w.y.sum() >= 1 and set(w.columns) >= {"cov_hours", "eeg_rel_alpha", "ecg_hr_mean"}
 
 
+def _ecg125_with_gap(gap_start, gap_len, flat=False, dur=60):
+    fs = 125
+    rng = np.random.default_rng(1)
+    t = np.arange(dur * fs) / fs
+    beats = [b for b in np.arange(0.5, dur - 0.5, 0.9) if not (gap_start < b < gap_start + gap_len)]
+    x = 0.02 * rng.standard_normal(len(t))
+    for b in beats:
+        x += np.exp(-((t - b) ** 2) / (2 * 0.012 ** 2))
+    if flat:
+        x[int((gap_start + 0.4) * fs):int((gap_start + gap_len - 0.3) * fs)] = 0.0
+    return x.astype(np.float32), np.array(beats)
+
+
+def test_real_pause_kept_and_dropout_rejected():
+    from osa_cardiac.clinical import pause_is_real
+    x, b = _ecg125_with_gap(30.0, 3.6)
+    i = int(np.flatnonzero(np.diff(b) > 2)[0]) + 1
+    assert pause_is_real(x, b, i)                       # genuine pause: noisy baseline, no beats
+    x, b = _ecg125_with_gap(30.0, 3.6, flat=True)
+    i = int(np.flatnonzero(np.diff(b) > 2)[0]) + 1
+    assert not pause_is_real(x, b, i)                   # flat line: lost signal
+
+
+def test_label_mapping():
+    from osa_cardiac.loaders import classify_label
+    assert classify_label("Obstructive Apnea") == ("event", "obstructive")
+    assert classify_label("Obstructive Hypopnea") == ("event", "hypopnea")
+    assert classify_label("Sleep stage N2") == ("stage", "N2")
+    assert classify_label("Stage 2 sleep|2") == ("stage", "N2")
+    assert classify_label("Sleep stage W") == ("stage", "W")
+    assert classify_label("Central Apnea") == ("event", "central")
+    assert classify_label("Lights off") is None
+
+
 if __name__ == "__main__":
     for f in [v for k, v in dict(globals()).items() if k.startswith("test_")]:
         f()

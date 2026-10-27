@@ -264,6 +264,14 @@ def annotate_night(ecg125: np.ndarray, beats: np.ndarray, beatnet, afnet,
     cls[noise > 4 * np.median(noise[ok])] = -1
     X, t_end = rr_sequences(beats)
     p_af = predict_af(afnet, X) if len(X) else np.zeros(0)
+    # Holter convention during AF: every beat arrives irregularly, so timing cannot mark a
+    # beat as supraventricular ectopic (S -> N), and a ventricular call needs strong
+    # morphology evidence (p(V) >= 0.9) instead of the usual 0.5.
+    in_af = np.zeros(len(beats), bool)
+    for j in np.flatnonzero(p_af >= af_thr):
+        in_af[j * 16: j * 16 + RR_LEN + 1] = True
+    cls[in_af & (cls == 1)] = 0
+    cls[in_af & (cls == 2) & (P[:, 2] < 0.9)] = 0
     rr = np.diff(beats)
     pauses = beats[1:][rr > 2.0]
     hr = 60.0 / np.clip(rr, 1e-3, None)
@@ -273,6 +281,6 @@ def annotate_night(ecg125: np.ndarray, beats: np.ndarray, beatnet, afnet,
         run = run + 1 if v < 40 else 0
         if run == 10:
             brady.append(beats[i + 1])
-    return {"beat_t": beats, "beat_cls": cls, "beat_p": P.astype(np.float16),
+    return {"beat_t": beats, "beat_cls": cls, "beat_p": P.astype(np.float16), "in_af": in_af,
             "af_t": t_end, "af_p": p_af.astype(np.float16),
             "pause_t": pauses, "brady_t": np.array(brady)}

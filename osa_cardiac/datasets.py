@@ -32,8 +32,8 @@ from math import gcd
 
 from scipy.signal import resample_poly
 
-from .signals import (bandpass, detect_rpeaks, eeg_bandpower_on_grid, fill_nans, hr_on_grid,
-                      spo2_on_grid)
+from .signals import (bandpass, detect_rpeaks, eeg_bandpower_on_grid, fill_nans, grid_times,
+                      hr_on_grid, spo2_on_grid)
 
 EPOCH_S = 30.0
 STAGE_CODES = {"W": 0, "N1": 1, "N2": 2, "N3": 3, "N4": 3, "R": 4, "REM": 4}
@@ -121,7 +121,10 @@ def _build_night(dataset, record, subject, duration_s, res, eeg, eeg_fs, ecg, ec
                  spo2, spo2_fs, stages, events, arousals, ref_beats=None, meta=None) -> Night:
     beats = ref_beats if ref_beats is not None else detect_rpeaks(ecg, ecg_fs)
     ecg_store = to_ecg_fs(ecg, ecg_fs)
-    bp, _ = eeg_bandpower_on_grid(eeg, eeg_fs, duration_s)
+    if eeg is not None:
+        bp, _ = eeg_bandpower_on_grid(eeg, eeg_fs, duration_s)
+    else:                                   # ECG-only recording (e.g. Holter / cardiology ECG)
+        bp = np.full((len(grid_times(duration_s)), 5), np.nan, np.float32)
     sp = (spo2_on_grid(spo2, spo2_fs, duration_s) if spo2 is not None
           else np.full(len(bp), np.nan, np.float32))
     ev = np.array(events, dtype=object).reshape(-1, 3)

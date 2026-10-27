@@ -1,0 +1,9 @@
+[server]
+maxUploadSize = 2000
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#2a78d6"

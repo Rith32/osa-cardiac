@@ -7,11 +7,12 @@ One object that runs every trained model on one night and returns a single repor
     print(report["text"])
 
 Steps for one night:
-  1. sleep-apnea summary (obstructive AHI, oxygen, sleep time)
+  1. sleep-apnea summary (obstructive AHI, oxygen, sleep time) when sleep/apneas are scored
   2. every heartbeat labelled by BeatNet, AF by AFNet, pauses/bradycardia by rule
-  3. ectopic-beat rate right after apneas vs. apnea-free sleep (this night only)
-  4. for each apnea: P(large heart-rate surge)
-  5. heart-disease rhythm signature score
+  3. Holter-style metrics and arrhythmia episodes (NSVT, couplets, bigeminy, AF, pauses)
+  4. ectopic-beat rate right after apneas vs. apnea-free sleep (this night only)
+  5. for each apnea: P(large heart-rate surge)
+  6. heart-disease rhythm signature score, and rule-based flags for clinician review
 The report is a research summary for one recording, not a diagnosis.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from . import apnea_arrhythmia as AA, arrhythmia as A, datasets as D, features as F
-from . import heart_risk as H
+from . import clinical as C, heart_risk as H, loaders as L
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,76 +61,99 @@ class OSACardiacModel:
         return self.analyze(*self.load_record(name))
 
     @staticmethod
+    def load_any(path: str | Path, annotations: str | Path | None = None):
+        """EDF/EDF+ sleep study, WFDB record (.hea), cached .npz, or a dataset record name."""
+        p = Path(path)
+        if p.suffix.lower() in (".edf", ".rec", ".bdf"):
+            return L.load_edf(p, annotations)
+        if p.suffix.lower() in (".hea", ".dat"):
+            return L.load_wfdb(p.with_suffix(""))
+        return OSACardiacModel.load_record(str(path))
+
+    @staticmethod
     def _score(bundle, df):
         X = df.reindex(columns=bundle["features"]).to_numpy(float)
         p = bundle["model"].predict_proba(X)[:, 1]
         return p, p >= bundle["threshold"]
 
     # ------------------------------------------------------------------ #
-    def analyze(self, n: D.Night, ecg125: np.ndarray) -> dict:
-        r: dict = {"record": n.record}
+    def analyze_full(self, n: D.Night, ecg125: np.ndarray) -> dict:
+        """Everything the report and the app need (contains arrays; not JSON)."""
         s = F.subject_summary(n)
-        r["sleep"] = {"total_sleep_h": round(s["tst_h"], 2), "obstructive_ahi": round(s["oahi"], 1),
-                      "severity": ("none" if s["oahi"] < 5 else "mild" if s["oahi"] < 15 else
-                                   "moderate" if s["oahi"] < 30 else "severe"),
-                      "time_spo2_below_90_pct": round(s["t90"], 1) if np.isfinite(s["t90"]) else None}
-
         ann = A.annotate_night(ecg125, n.beats, self.beatnet, self.afnet)
-        c, h = ann["beat_cls"], max(s["tst_h"], 1e-6)
-        afp = ann["af_p"].astype(float)
-        r["arrhythmia"] = {"beats": int(len(c)), "ventricular_ectopic_per_h": round((c == 2).sum() / h, 1),
-                           "supraventricular_ectopic_per_h": round((c == 1).sum() / h, 1),
-                           "af_percent_of_night": round(100 * float((afp >= 0.5).mean()), 1) if len(afp) else 0.0,
-                           "pauses_over_2s": int(len(ann["pause_t"])),
-                           "bradycardia_runs": int(len(ann["brady_t"]))}
-
-        seg = AA.segment_table(n, ann)
-        trig = {}
-        if len(seg) and seg.exposed.nunique() == 2:
-            after, ctrl = seg[seg.exposed == 1], seg[seg.exposed == 0]
-            ra = (after.n_v + after.n_s).sum() / after.n_beats.sum() * 1000
-            rc = (ctrl.n_v + ctrl.n_s).sum() / ctrl.n_beats.sum() * 1000
-            trig = {"ectopic_per_1000_beats_after_apnea": round(ra, 2),
-                    "ectopic_per_1000_beats_apnea_free_sleep": round(rc, 2),
-                    "ratio": round(ra / rc, 2) if rc > 0 else None}
-        r["apnea_triggered_ectopy"] = trig
-
-        ev = F.event_table(n, require_clean_pre=False)
-        ev = ev[(ev.eeg_valid > 0.5) & (ev.ecg_valid > 0.5)]
+        seg = AA.segment_table(n, ann) if len(n.ev_onset) and np.isin(n.stages, [1, 2, 3, 4]).any() else None
+        ep = C.episodes(n, ann, ecg125)
+        holter = C.holter_metrics(n, ann, ep)
+        sleep = C.sleep_metrics(n, s)
+        link = C.apnea_link(seg)
+        ev = F.event_table(n, require_clean_pre=False) if len(n.ev_onset) else pd.DataFrame()
         if len(ev):
-            _, hi = self._score(self.cardiac, ev)
-            r["apnea_events"] = {"scored": int(len(ev)), "predicted_large_hr_surge": int(hi.sum()),
+            ev = ev[(ev.eeg_valid > 0.5) & (ev.ecg_valid > 0.5)].copy()
+            if len(ev):
+                ev["p_large_hr_surge"], ev["pred_large_hr_surge"] = self._score(self.cardiac, ev)
+        f = H.night_rhythm_features(ann["beat_t"], ann["beat_cls"])
+        score = (float(self.heart["model"].predict_proba(
+            pd.DataFrame([f])[self.heart["features"]].to_numpy(float))[0, 1]) if f else None)
+        fl = C.flags(holter, sleep, link, score, ep)
+        return {"night": n, "ecg125": ecg125, "ann": ann, "episodes": ep, "segments": seg,
+                "events": ev, "holter": holter, "sleep": sleep, "apnea_link": link,
+                "rhythm_score": score, "flags": fl}
+
+    def analyze(self, n: D.Night, ecg125: np.ndarray) -> dict:
+        """JSON-friendly report for one recording."""
+        return self.report(self.analyze_full(n, ecg125))
+
+    def report(self, d: dict) -> dict:
+        """JSON-friendly report from analyze_full() output."""
+        n, ev = d["night"], d["events"]
+        r = {"record": n.record, "sleep": _clean(d["sleep"]), "holter": _clean(d["holter"]),
+             "apnea_link": _clean(d["apnea_link"]),
+             "heart_disease_rhythm_score": None if d["rhythm_score"] is None else round(d["rhythm_score"], 2),
+             "flags": d["flags"],
+             "episodes": d["episodes"].assign(stage=d["episodes"].stage.astype(str)).round(2).to_dict(orient="records")}
+        if len(ev):
+            r["apnea_events"] = {"scored": int(len(ev)), "predicted_large_hr_surge": int(ev.pred_large_hr_surge.sum()),
                                  "median_hr_surge_bpm": round(float(ev.dhr.median()), 1)}
-        f = H.night_rhythm_features(ann["beat_t"], c)
-        if f:
-            hr = self.heart
-            score = float(hr["model"].predict_proba(pd.DataFrame([f])[hr["features"]].to_numpy(float))[0, 1])
-            r["heart_disease_rhythm_score"] = round(score, 2)
         r["text"] = self.explain(r)
         return r
 
     @staticmethod
     def explain(r: dict) -> str:
-        sl, ar = r["sleep"], r["arrhythmia"]
-        lines = [f"Record {r['record']}: {sl['total_sleep_h']} h of sleep, obstructive AHI "
-                 f"{sl['obstructive_ahi']} events/h ({sl['severity']} sleep apnea), "
-                 + (f"{sl['time_spo2_below_90_pct']}% of the night with oxygen below 90%."
-                    if sl["time_spo2_below_90_pct"] is not None else "oxygen not recorded.")]
-        lines.append(f"Heart rhythm: {ar['ventricular_ectopic_per_h']} ventricular and "
-                     f"{ar['supraventricular_ectopic_per_h']} supraventricular extra beats per hour; "
-                     f"AF-like rhythm in {ar['af_percent_of_night']}% of the night; "
-                     f"{ar['pauses_over_2s']} pauses > 2 s.")
-        t = r.get("apnea_triggered_ectopy") or {}
-        if t.get("ratio") is not None:
-            lines.append(f"Extra beats were {t['ratio']}x as frequent in the 90 s after apneas as in "
-                         f"apnea-free sleep ({t['ectopic_per_1000_beats_after_apnea']} vs "
-                         f"{t['ectopic_per_1000_beats_apnea_free_sleep']} per 1000 beats).")
+        sl, h = r["sleep"], r["holter"]
+        lines = [f"Record {r['record']}: {h['recording_h']:.1f} h recorded"
+                 + (f", {sl['obstructive_ahi']:.1f} obstructive apneas/hypopneas per hour of sleep "
+                    f"({sl['severity']} OSA)" if sl.get("obstructive_ahi") is not None else
+                    " (no scored sleep apnea events, so apnea analysis was skipped)")
+                 + (f", {sl['t90_pct']:.1f}% of the night with oxygen below 90%." if sl.get("t90_pct") is not None else ".")]
+        lines.append(f"Heart rhythm: mean HR {h['hr_mean']:.0f} bpm; ventricular ectopic burden "
+                     f"{h['ventricular_burden_pct']:.2f}% ({h['ventricular_per_h']:.1f}/h), supraventricular "
+                     f"{h['supraventricular_burden_pct']:.2f}%; {h['nsvt_runs']} NSVT run(s), {h['couplets']} couplet(s); "
+                     f"AF-like rhythm {h['af_burden_pct']:.1f}%; {h['pauses_3s']} pause(s) ≥3 s.")
+        lk = (r.get("apnea_link") or {}).get("any", {})
+        if lk.get("rate_ratio") is not None:
+            lines.append(f"Ectopic beats were {lk['rate_ratio']:.2f}x as frequent in the 90 s after apneas as in "
+                         f"apnea-free sleep (95% CI {lk['ci95'][0]:.2f}-{lk['ci95'][1]:.2f}).")
         e = r.get("apnea_events")
         if e:
             lines.append(f"{e['predicted_large_hr_surge']} of {e['scored']} apneas were predicted to cause a "
                          f"large heart-rate surge (median surge {e['median_hr_surge_bpm']} bpm).")
-        if "heart_disease_rhythm_score" in r:
+        if r.get("heart_disease_rhythm_score") is not None:
             lines.append(f"Heart-disease rhythm score {r['heart_disease_rhythm_score']} (0-1; similarity of the "
-                         "night-time rhythm to heart-failure / sudden-death recordings).")
-        lines.append("Research output only - not a medical diagnosis.")
+                         "night-time rhythm to heart-failure / sudden-death recordings, not a probability).")
+        for f in r.get("flags", []):
+            lines.append(f"[{f['level'].upper()}] {f['title']}: {f['evidence']}")
+        lines.append("Research output only - not a medical diagnosis. Confirm flagged events on the ECG.")
         return "\n".join(lines)
+
+
+def _clean(obj):
+    """Round floats and turn numpy scalars into plain Python for JSON."""
+    if isinstance(obj, dict):
+        return {k: _clean(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_clean(v) for v in obj]
+    if isinstance(obj, (np.floating, float)):
+        return None if not np.isfinite(obj) else round(float(obj), 3)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    return obj

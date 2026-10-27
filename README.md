@@ -20,6 +20,23 @@ MLP and gradient boosting.
 
 Plain-language overview and results: [SUMMARY.md](SUMMARY.md). Datasets and references: [SOURCES.md](SOURCES.md).
 
+## The app (for clinicians and reviewers)
+
+```bash
+pip install -r requirements.txt
+streamlit run app/streamlit_app.py      # opens http://localhost:8501
+```
+
+- **Analyze a recording**: pick one of our nights, upload a sleep-lab EDF (+ XML / CSV / EDF+
+  scoring), or a PhysioNet/WFDB ECG. You get rule-based findings for review, a Holter-style
+  summary, the apnea–ectopy link for that patient, a whole-night timeline, and clickable ECG
+  strips for every arrhythmia episode or apnea.
+- **Validate on labelled data**: download any open PhysioNet arrhythmia database by name (or
+  point at a local folder) and score the full pipeline against the experts' beat and AF labels.
+- **Model performance**: every held-out and external metric in one place.
+
+Everything runs locally; recordings never leave the computer.
+
 ## One command / one object
 
 ```bash

@@ -6,5 +6,6 @@ matplotlib>=3.8
 wfdb>=4.1
 mne>=1.6
 statsmodels>=0.14
-# legacy/ deep-learning pipeline only:
-# torch>=2.1
+torch>=2.1
+streamlit>=1.40
+plotly>=5.20
