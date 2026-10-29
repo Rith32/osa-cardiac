@@ -18,7 +18,7 @@ Neural networks are used where they learn from raw waveforms with many labelled 
 ~10–30 numbers (heart_risk), simpler models are more reliable and are compared against an
 MLP and gradient boosting.
 
-Plain-language overview and results: [SUMMARY.md](SUMMARY.md). Datasets and references: [SOURCES.md](SOURCES.md).
+Plain-language overview and results: [SUMMARY.md](SUMMARY.md). Datasets and references: [SOURCES.md](SOURCES.md). Full methodology: [docs/METHODS.md](docs/METHODS.md).
 
 ## The app (for clinicians and reviewers)
 
