@@ -24,11 +24,11 @@ from osa_cardiac import datasets as D, physionet as PN, validate as V  # noqa: E
 from osa_cardiac.clinical import FLAG_RULES  # noqa: E402
 from osa_cardiac.pipeline import OSACardiacModel  # noqa: E402
 
-st.set_page_config(page_title="OSA-Cardiac", page_icon="🫀", layout="wide")
+st.set_page_config(page_title="OSA-Cardiac", layout="wide")
 UPLOADS = ROOT / "data" / "uploads"
-LEVEL_STYLE = {"review": (":red-background[**REVIEW**]", "🔴"),
-               "watch": (":orange-background[**WATCH**]", "🟠"),
-               "info": (":gray-background[**INFO**]", "⚪")}
+LEVEL_STYLE = {"review": ":red-background[**REVIEW**]",
+               "watch": ":orange-background[**WATCH**]",
+               "info": ":gray-background[**INFO**]"}
 
 
 @st.cache_resource(show_spinner="Loading models ...")
@@ -114,9 +114,9 @@ def show_flags(res):
     if not res["flags"]:
         st.success("No findings met a review threshold. Normal-looking results still need clinical judgement.")
     for f in res["flags"]:
-        badge, icon = LEVEL_STYLE[f["level"]]
+        badge = LEVEL_STYLE[f["level"]]
         with st.container(border=True):
-            st.markdown(f"{icon} {badge} **{f['title']}** — {f['evidence']}")
+            st.markdown(f"{badge} **{f['title']}** — {f['evidence']}")
             st.caption(f"Rule: {f['rule']}")
 
 
@@ -392,10 +392,10 @@ def signal_viewer(res, jump):
     st.slider("Position in the night (hh:mm:ss from start)", min_value=_dt(0), max_value=_dt(max(dur - 5, 1)),
               step=timedelta(seconds=1), format="HH:mm:ss", key=sk)
     c = st.columns([1, 1, 1, 1, 2.2, 1.6])
-    c[0].button("⏪ page", on_click=move, args=(-win,), width="stretch", help="Back one full window")
-    c[1].button("◀ half", on_click=move, args=(-win / 2,), width="stretch")
-    c[2].button("half ▶", on_click=move, args=(win / 2,), width="stretch")
-    c[3].button("page ⏩", on_click=move, args=(win,), width="stretch", help="Forward one full window")
+    c[0].button("Back 1 window", on_click=move, args=(-win,), width="stretch", help="Back one full window")
+    c[1].button("Back ½ window", on_click=move, args=(-win / 2,), width="stretch")
+    c[2].button("Forward ½ window", on_click=move, args=(win / 2,), width="stretch")
+    c[3].button("Forward 1 window", on_click=move, args=(win,), width="stretch", help="Forward one full window")
     c[4].select_slider("Window length", options=[10, 30, 60, 120, 300], key=wk,
                        format_func=lambda v: f"{v} s" if v < 60 else f"{v // 60} min")
     c[5].text_input("Go to (hh:mm:ss)", key=f"vgo_{rec}", on_change=goto, placeholder="2:15:30")
@@ -601,7 +601,7 @@ from neural networks and must be confirmed on the ECG strip.
 PAGES = {"Analyze a recording": page_analyze, "Validate on labelled data": page_validate,
          "Model performance": page_performance, "About & limitations": page_about}
 with st.sidebar:
-    st.markdown("### 🫀 OSA-Cardiac")
+    st.markdown("### OSA-Cardiac")
     page = st.radio("Go to", list(PAGES), label_visibility="collapsed")
     st.caption("Sleep apnea → nocturnal arrhythmia review. Research use only.")
 PAGES[page]()
