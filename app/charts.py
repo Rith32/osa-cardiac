@@ -104,7 +104,7 @@ def timeline(res: dict) -> go.Figure:
     fig.update_yaxes(tickvals=[0, 1, 2], ticktext=["V beats", "S beats", "Episodes"], range=[-0.6, 2.6], row=r, col=1)
     fig.update_xaxes(title_text="Hours from start of recording", row=len(rows), col=1)
     fig.update_layout(height=170 * len(rows) + 80, margin=dict(l=10, r=10, t=40, b=40),
-                      legend=dict(orientation="h", y=-0.08), hovermode="closest")
+                      legend=dict(orientation="h", y=-0.08), hovermode="closest", dragmode="zoom")
     return fig
 
 
@@ -146,4 +146,81 @@ def ecg_strip(res: dict, center: float, half: float = 6.0, title: str = "") -> g
     fig.update_yaxes(showgrid=False, zeroline=False, showticklabels=False)
     fig.update_layout(height=320, margin=dict(l=10, r=10, t=40, b=40), title=title,
                       legend=dict(orientation="h", y=-0.3), showlegend=True)
+    return fig
+
+
+# --------------------------------------------------------------------------- #
+# Multi-channel signal viewer
+# --------------------------------------------------------------------------- #
+ROW_COLOR = {"eeg": "#2a2a2a", "eog": "#5a5a55", "emg": "#5a5a55", "ecg": "#1b1b1b",
+             "airflow": C_HR, "effort": "#4a3aa7", "spo2": C_SPO2, "hr": C_HR, "other": "#5a5a55"}
+ROW_WEIGHT = {"eeg": 1.3, "eog": 0.9, "emg": 0.7, "ecg": 1.4, "airflow": 1.0, "effort": 0.8,
+              "spo2": 0.8, "hr": 0.8, "other": 0.8}
+STAGE_NAME = {-1: "unscored", 0: "Wake", 1: "N1", 2: "N2", 3: "N3", 4: "REM"}
+
+
+def signal_view(res: dict, channels: dict, t0: float, t1: float) -> go.Figure:
+    """channels: {label: (time_s, values, kind)} already cut to [t0, t1].
+    Breathing events are shaded on every row; beat labels sit on the ECG row."""
+    from osa_cardiac.rawsignals import UNITS, minmax_decimate
+    n, ann = res["night"], res["ann"]
+    labels = list(channels)
+    weights = [ROW_WEIGHT.get(channels[k][2], 0.8) for k in labels]
+    fig = make_subplots(rows=len(labels), cols=1, shared_xaxes=True, vertical_spacing=0.012,
+                        row_heights=[w / sum(weights) for w in weights])
+    span = t1 - t0
+    for r, name in enumerate(labels, start=1):
+        t, x, kind = channels[name]
+        t, x = minmax_decimate(t, x, 8000)
+        fig.add_trace(go.Scattergl(x=t, y=x, mode="lines", line=dict(color=ROW_COLOR.get(kind, "#555"), width=0.9),
+                                   name=name, showlegend=False,
+                                   hovertemplate=f"{name}: %{{y:.1f}} {UNITS.get(kind, '')}<extra>%{{x:.1f}} s</extra>"),
+                      row=r, col=1)
+        fig.update_yaxes(title_text=f"{name}<br><sub>{UNITS.get(kind, '')}</sub>", title_font=dict(size=10),
+                         tickfont=dict(size=8), row=r, col=1, zeroline=False, showgrid=False)
+        if kind == "spo2":
+            fig.add_hline(y=90, line=dict(color=C_N, dash="dot", width=1), row=r, col=1)
+        if kind == "ecg":
+            m = (ann["beat_t"] >= t0) & (ann["beat_t"] <= t1)
+            bt, cls = ann["beat_t"][m], ann["beat_cls"][m]
+            top = np.nanpercentile(x, 99.5) if len(x) else 1
+            for code, col, lab in ((1, C_S, "S"), (2, C_V, "V"), (-1, "#bbbbbb", "?")):
+                mm = cls == code
+                if mm.any():
+                    fig.add_trace(go.Scatter(x=bt[mm], y=np.full(mm.sum(), top * 1.15),
+                                             mode="markers+text" if span <= 90 else "markers",
+                                             text=[lab] * int(mm.sum()), textposition="top center",
+                                             textfont=dict(color=col, size=11), marker=dict(color=col, size=7,
+                                             symbol="triangle-down"), showlegend=False,
+                                             hovertemplate=f"{lab} beat %{{x:.2f}} s<extra></extra>"), row=r, col=1)
+            if span <= 30:
+                nn = cls == 0
+                fig.add_trace(go.Scatter(x=bt[nn], y=np.full(nn.sum(), top * 1.15), mode="text", text=["N"] * int(nn.sum()),
+                                         textfont=dict(color=C_N, size=9), showlegend=False, hoverinfo="skip"),
+                              row=r, col=1)
+    # breathing events and arousals on every row
+    for on, off, k in zip(n.ev_onset, n.ev_end, n.ev_type):
+        if off > t0 and on < t1:
+            fig.add_vrect(x0=max(on, t0), x1=min(off, t1), fillcolor=C_EVENT.get(k, C_N), opacity=0.13,
+                          line_width=0, row="all", col=1)
+            fig.add_annotation(x=(max(on, t0) + min(off, t1)) / 2, y=1.0, yref="paper", yanchor="bottom",
+                               text=k, showarrow=False, font=dict(size=10, color=C_EVENT.get(k, C_N)))
+    for on, off in zip(n.ar_onset, n.ar_end):
+        if off > t0 and on < t1:
+            fig.add_vrect(x0=max(on, t0), x1=min(off, t1), fillcolor="#eda100", opacity=0.08, line_width=0,
+                          row="all", col=1)
+    # sleep stage of each 30-s epoch along the top
+    for e in range(int(t0 // EPOCH_S), int(t1 // EPOCH_S) + 1):
+        if 0 <= e < len(n.stages) and span <= 600:
+            xs = max(e * EPOCH_S, t0)
+            fig.add_annotation(x=xs, y=1.0, yref="paper", yanchor="top", xanchor="left", showarrow=False,
+                               text=STAGE_NAME.get(int(n.stages[e]), ""), font=dict(size=9, color=C_N))
+    tick = 1 if span <= 15 else 5 if span <= 60 else 10 if span <= 180 else 30
+    ticks = np.arange(np.ceil(t0 / tick) * tick, t1 + 1e-6, tick)
+    fig.update_xaxes(range=[t0, t1], tickvals=ticks, ticktext=[hhmm(v) for v in ticks], showgrid=True,
+                     gridcolor="rgba(214,69,69,0.18)", tickfont=dict(size=9),
+                     minor=dict(dtick=0.2, showgrid=span <= 15, gridcolor="rgba(214,69,69,0.07)"))
+    fig.update_xaxes(title_text="time from start of recording (h:mm:ss)", row=len(labels), col=1)
+    fig.update_layout(height=max(380, 105 * len(labels) + 80), margin=dict(l=10, r=10, t=30, b=40),
+                      hovermode="x unified", dragmode="pan")
     return fig

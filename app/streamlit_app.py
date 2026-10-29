@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +40,9 @@ def get_model() -> OSACardiacModel:
 def run_analysis(source: str, annotations: str | None, _stamp: float) -> dict:
     m = get_model()
     n, ecg = m.load_any(source, annotations)
-    return m.analyze_full(n, ecg)
+    res = m.analyze_full(n, ecg)
+    res["source"] = source if Path(source).exists() else None
+    return res
 
 
 def fmt(v, unit="", nd=1):
@@ -234,42 +237,44 @@ def render_result(res):
                        "breathing event. A 95% CI entirely above 1 means apneas are linked to extra beats in this patient.")
 
     st.subheader("Whole night")
+    st.caption("Click a red diamond to open that episode in the signal viewer below. Drag across the chart to zoom "
+               "in, double-click to zoom out.")
     fig = charts.timeline(res)
     sel = st.plotly_chart(fig, width="stretch", on_select="rerun", selection_mode="points",
-                          key=f"tl_{n.record}")
-    picked = None
+                          key=f"tl_{n.record}", config={"scrollZoom": False, "displaylogo": False})
+    ep = res["episodes"]
+    jump = None                                  # (unique key, seconds, label) of a newly chosen item
     try:
         pts = sel.selection.points if sel else []
         if pts and pts[0].get("customdata") is not None:
-            picked = int(pts[0]["customdata"])
+            i = int(pts[0]["customdata"])
+            jump = (f"tl{i}", float(ep.loc[i].start), f"{ep.loc[i].type} at {charts.hhmm(ep.loc[i].start)}")
     except Exception:
-        picked = None
+        pass
 
-    st.subheader("ECG strip")
-    ep = res["episodes"]
-    tabs = st.tabs(["Arrhythmia episodes", "Apnea events", "Go to time"])
-    center, title = None, ""
+    st.subheader("Events")
+    tabs = st.tabs(["Arrhythmia episodes", "Apnea events"])
     with tabs[0]:
         if len(ep):
             types = sorted(ep.type.unique())
-            chosen = st.multiselect("Show types", types, default=[t for t in types if t != "ventricular couplet"] or types)
-            only_apnea = st.checkbox("Only episodes starting within 90 s after an apnea", value=False)
+            c1, c2 = st.columns([3, 2])
+            chosen = c1.multiselect("Show types", types, default=[t for t in types if t != "ventricular couplet"] or types)
+            only_apnea = c2.checkbox("Only episodes starting within 90 s after an apnea", value=False)
             view = ep[ep.type.isin(chosen)]
             if only_apnea:
                 view = view[view.after_apnea]
             show = view.assign(start_clock=[charts.hhmm(t) for t in view.start],
                                after_apnea_s=view.s_after_apnea_end.round(0))[
                 ["start_clock", "type", "beats", "duration_s", "stage", "after_apnea_s"]].round(1)
-            st.caption(f"{len(view)} episode(s). Click a row (or a red diamond on the timeline) to view its ECG.")
-            ev_sel = st.dataframe(show, hide_index=False, width="stretch", height=260,
+            st.caption(f"{len(view)} episode(s). Click a row to open it in the signal viewer.")
+            ev_sel = st.dataframe(show, hide_index=False, width="stretch", height=240,
                                   on_select="rerun", selection_mode="single-row", key=f"ep_{n.record}")
             rows = ev_sel.selection.rows if ev_sel else []
-            idx = view.index[rows[0]] if rows else (picked if picked is not None else (view.index[0] if len(view) else None))
-            if idx is not None and idx in ep.index:
-                e = ep.loc[idx]
-                center = float(e.start + min((e.end - e.start) / 2, 5.0))   # long episodes: show onset
-                title = f"{e.type} at {charts.hhmm(e.start)}" + (
-                    f" — {e.s_after_apnea_end:.0f} s after an apnea ended" if e.after_apnea else "")
+            if rows:
+                e = view.iloc[rows[0]]
+                jump = (f"ep{view.index[rows[0]]}", float(e.start),
+                        f"{e.type} at {charts.hhmm(e.start)}" +
+                        (f", {e.s_after_apnea_end:.0f} s after an apnea ended" if e.after_apnea else ""))
         else:
             st.info("No arrhythmia episodes detected.")
     with tabs[1]:
@@ -277,21 +282,14 @@ def render_result(res):
         if at is None:
             st.info("No scored apnea events in this recording.")
         else:
-            a_sel = st.dataframe(at.drop(columns="_t"), width="stretch", height=260,
+            st.caption("Click a row to open the apnea in the signal viewer.")
+            a_sel = st.dataframe(at.drop(columns="_t"), width="stretch", height=240,
                                  on_select="rerun", selection_mode="single-row", key=f"ap_{n.record}")
             rows = a_sel.selection.rows if a_sel else []
             if rows:
-                center = float(at._t.iloc[rows[0]]) + 20
-                title = f"{at.type.iloc[rows[0]]} at {at.start.iloc[rows[0]]}"
-    with tabs[2]:
-        tsec = st.number_input("Seconds from start", min_value=0.0, max_value=float(n.duration_s), value=0.0, step=10.0)
-        if st.button("Show"):
-            center, title = tsec, f"Time {charts.hhmm(tsec)}"
-    if center is not None:
-        half = st.slider("Window (seconds each side)", 3, 30, 8)
-        st.plotly_chart(charts.ecg_strip(res, center, half, title), width="stretch")
-        st.caption("Labels above beats come from BeatNet (N normal, S supraventricular, V ventricular, ? unreadable). "
-                   "Numbers below are RR intervals in seconds. Shaded areas are scored breathing events.")
+                jump = (f"ap{rows[0]}", float(at._t.iloc[rows[0]]), f"{at.type.iloc[rows[0]]} at {at.start.iloc[rows[0]]}")
+
+    signal_viewer(res, jump)
 
     st.subheader("Download")
     m = get_model()
@@ -301,6 +299,143 @@ def render_result(res):
     c[1].download_button("Arrhythmia episodes (CSV)", ep.to_csv(index=False), f"{n.record}_episodes.csv")
     c[2].download_button("Summary (text)", report["text"], f"{n.record}_summary.txt")
 
+
+
+# --------------------------------------------------------------------------- #
+# Signal viewer
+# --------------------------------------------------------------------------- #
+BASE = datetime(2000, 1, 1)
+
+
+def _dt(sec: float) -> datetime:
+    return BASE + timedelta(seconds=int(max(sec, 0)))
+
+
+def _sec(dt: datetime) -> float:
+    return (dt - BASE).total_seconds()
+
+
+def _event_times(res, what: str) -> np.ndarray:
+    n, ep, ann = res["night"], res["episodes"], res["ann"]
+    if what == "arrhythmia episodes":
+        return np.sort(ep.start.to_numpy(float)) if len(ep) else np.array([])
+    if what == "apneas / hypopneas":
+        return np.sort(n.ev_onset[np.isin(n.ev_type, ["obstructive", "mixed", "hypopnea"])].astype(float))
+    if what == "ventricular beats":
+        return ann["beat_t"][ann["beat_cls"] == 2]
+    if what == "supraventricular beats":
+        return ann["beat_t"][ann["beat_cls"] == 1]
+    return np.array([])
+
+
+def _fallback_channels(res, t0, t1) -> dict:
+    """Signals available without the raw file: cached ECG, heart rate, SpO2, EEG band power."""
+    from osa_cardiac.datasets import ECG_FS
+    from osa_cardiac.signals import GRID_HZ
+    n, ecg = res["night"], res["ecg125"]
+    out = {}
+    i0, i1 = int(t0 * ECG_FS), min(int(t1 * ECG_FS), len(ecg))
+    out["ECG"] = (np.arange(i0, i1) / ECG_FS, ecg[i0:i1].astype(float), "ecg")
+    g0, g1 = int(t0 * GRID_HZ), min(int(t1 * GRID_HZ), len(n.hr))
+    tg = np.arange(g0, g1) / GRID_HZ
+    out["Heart rate"] = (tg, n.hr[g0:g1].astype(float), "hr")
+    if np.isfinite(n.spo2[g0:g1]).any():
+        out["SpO2"] = (tg, n.spo2[g0:g1].astype(float), "spo2")
+    bp = n.eeg_bp[g0:g1].astype(float)
+    if np.isfinite(bp).any():
+        with np.errstate(all="ignore"):
+            rel = (bp[:, 2] + bp[:, 4]) / bp.sum(1)
+        out["EEG alpha+beta share"] = (tg, rel, "other")
+    return out
+
+
+def signal_viewer(res, jump):
+    from osa_cardiac.rawsignals import RawSource
+    n = res["night"]
+    rec, dur = n.record, float(n.duration_s)
+    sk, wk, lk, jk = f"vs_{rec}", f"vw_{rec}", f"vlast_{rec}", f"vjump_{rec}"
+    st.subheader("Signal viewer")
+    st.session_state.setdefault(wk, 30)
+    st.session_state.setdefault(sk, _dt(min(dur / 2, max(0.0, dur - 30))))
+    # a newly chosen episode/apnea moves the viewer there (once; afterwards you can scroll freely)
+    if jump and st.session_state.get(lk) != jump[0]:
+        st.session_state[lk] = jump[0]
+        st.session_state[jk] = jump[2]
+        st.session_state[sk] = _dt(min(max(jump[1] - 5, 0), dur - 5))
+
+    win = st.session_state[wk]
+
+    def move(delta):
+        cur = _sec(st.session_state[sk])
+        st.session_state[sk] = _dt(min(max(cur + delta, 0), max(dur - st.session_state[wk], 0)))
+
+    def step(direction, what):
+        times = _event_times(res, what)
+        cur = _sec(st.session_state[sk]) + 5
+        nxt = times[times > cur + 1] if direction > 0 else times[times < cur - 1]
+        if len(nxt):
+            t = nxt[0] if direction > 0 else nxt[-1]
+            st.session_state[sk] = _dt(max(t - 5, 0))
+            single = {"arrhythmia episodes": "arrhythmia episode", "apneas / hypopneas": "apnea / hypopnea",
+                      "ventricular beats": "ventricular beat", "supraventricular beats": "supraventricular beat"}
+            st.session_state[jk] = f"{single.get(what, what)} at {charts.hhmm(t)}"
+
+    def goto():
+        txt = st.session_state.get(f"vgo_{rec}", "").strip()
+        try:
+            parts = [float(p) for p in txt.split(":")]
+            sec = sum(v * 60 ** i for i, v in enumerate(reversed(parts)))
+            st.session_state[sk] = _dt(min(max(sec, 0), dur - 5))
+        except ValueError:
+            pass
+
+    st.slider("Position in the night (hh:mm:ss from start)", min_value=_dt(0), max_value=_dt(max(dur - 5, 1)),
+              step=timedelta(seconds=1), format="HH:mm:ss", key=sk)
+    c = st.columns([1, 1, 1, 1, 2.2, 1.6])
+    c[0].button("⏪ page", on_click=move, args=(-win,), width="stretch", help="Back one full window")
+    c[1].button("◀ half", on_click=move, args=(-win / 2,), width="stretch")
+    c[2].button("half ▶", on_click=move, args=(win / 2,), width="stretch")
+    c[3].button("page ⏩", on_click=move, args=(win,), width="stretch", help="Forward one full window")
+    c[4].select_slider("Window length", options=[10, 30, 60, 120, 300], key=wk,
+                       format_func=lambda v: f"{v} s" if v < 60 else f"{v // 60} min")
+    c[5].text_input("Go to (hh:mm:ss)", key=f"vgo_{rec}", on_change=goto, placeholder="2:15:30")
+    e = st.columns([2, 1, 1, 3])
+    what = e[0].selectbox("Step through", ["arrhythmia episodes", "apneas / hypopneas", "ventricular beats",
+                                            "supraventricular beats"], key=f"vwhat_{rec}")
+    e[1].button("← previous", on_click=step, args=(-1, what), width="stretch")
+    e[2].button("next →", on_click=step, args=(1, what), width="stretch")
+    if st.session_state.get(jk):
+        e[3].markdown(f"<div style='padding-top:1.9rem'>Showing: <b>{st.session_state[jk]}</b></div>",
+                      unsafe_allow_html=True)
+
+    t0 = _sec(st.session_state[sk])
+    t1 = min(t0 + win, dur)
+    src = RawSource(n.dataset, rec, res.get("source"))
+    channels = None
+    if src.available():
+        all_ch = src.channels()
+        default = src.default_channels(n.meta.get("eeg_name") or n.meta.get("eeg_channel"))
+        pick = st.multiselect("Channels", all_ch, default=default, key=f"vch_{rec}")
+        if pick:
+            try:
+                channels = src.read(pick, t0, t1)
+            except Exception as ex:
+                st.warning(f"Could not read raw channels ({ex}); showing derived signals.")
+    elif src.can_fetch():
+        st.info("Showing the analysed ECG, heart rate and SpO2. Raw EEG, EOG, airflow and breathing-effort "
+                "channels for this night are not on this computer yet.")
+        if st.button("Load raw channels for this night (downloads ~130 MB once)"):
+            with st.spinner("Downloading from PhysioNet ..."):
+                src.fetch()
+            st.rerun()
+    if channels is None:
+        channels = _fallback_channels(res, t0, t1)
+    st.plotly_chart(charts.signal_view(res, channels, t0, t1), width="stretch",
+                    config={"scrollZoom": False, "displaylogo": False}, key=f"sv_{rec}")
+    st.caption("Shaded purple: scored breathing events (labelled at the top); light orange: arousals; sleep "
+               "stage of each 30-s epoch along the top. On the ECG row: **V** = ventricular extra beat, "
+               "**S** = supraventricular extra beat, **N** = normal, **?** = unreadable (noise). "
+               "Use the buttons and slider to move through the night; drag on the chart to pan, double-click to reset.")
 
 # --------------------------------------------------------------------------- #
 # Validate
