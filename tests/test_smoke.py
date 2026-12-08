@@ -72,6 +72,25 @@ def test_real_pause_kept_and_dropout_rejected():
     assert not pause_is_real(x, b, i)                   # flat line: lost signal
 
 
+def test_episodes_without_apneas_are_numeric():
+    """Regression: an ECG-only night has no apneas; the 'seconds after apnea' column must stay numeric."""
+    from osa_cardiac.clinical import episodes
+    from osa_cardiac.datasets import Night
+    dur = 600.0
+    n_grid = int(dur * GRID_HZ)
+    beats = np.arange(0.5, dur, 0.8)
+    cls = np.zeros(len(beats), int)
+    cls[100:104] = 2                                     # a 4-beat ventricular run
+    night = Night("t", "r", "s", dur, 0.0, hr_on_grid(beats, dur), np.full((n_grid, 5), np.nan, np.float32),
+                  np.full(n_grid, np.nan, np.float32), beats, np.full(int(dur // 30), -1, np.int8),
+                  np.array([]), np.array([]), np.array([], dtype="<U12"), np.array([]), np.array([]))
+    ann = {"beat_t": beats, "beat_cls": cls, "af_t": np.array([]), "af_p": np.array([]),
+           "pause_t": np.array([]), "brady_t": np.array([])}
+    ep = episodes(night, ann)
+    assert len(ep) >= 1 and ep.s_after_apnea_end.dtype.kind == "f" and not ep.after_apnea.any()
+    ep.s_after_apnea_end.round(0)                        # the call that used to crash the app
+
+
 def test_label_mapping():
     from osa_cardiac.loaders import classify_label
     assert classify_label("Obstructive Apnea") == ("event", "obstructive")

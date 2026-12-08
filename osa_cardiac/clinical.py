@@ -150,7 +150,9 @@ def episodes(n: Night, ann: dict, ecg125: np.ndarray | None = None) -> pd.DataFr
     df["duration_s"] = df.end - df.start
     df["stage"] = [{-1: "unscored", 0: "W", 1: "N1", 2: "N2", 3: "N3", 4: "REM"}[stage_at(n, t)]
                    for t in df.start]
-    df["s_after_apnea_end"] = [_near_apnea(t, n) for t in df.start]
+    # numeric even when no episode follows an apnea (all missing), so it can be rounded/sorted
+    df["s_after_apnea_end"] = pd.to_numeric(pd.Series([_near_apnea(t, n) for t in df.start], index=df.index),
+                                            errors="coerce").astype(float)
     df["after_apnea"] = df.s_after_apnea_end.notna()
     return df.sort_values("start").reset_index(drop=True)
 

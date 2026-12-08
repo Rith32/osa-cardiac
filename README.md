@@ -96,3 +96,24 @@ Speed-up: run `prepare_data.py challenge2018 ... --shard 0/3` (and `1/3`, `2/3`)
 - Sudden-death Holters are cut 2 h before the arrest.
 
 See `results/` after running for metrics; `legacy/` holds the original SLPDB CNN pipeline.
+
+## Author and contributions
+
+**Project lead:** Rith32
+
+- Defined the research question and its clinical framing: how obstructive sleep apnea affects
+  nocturnal heart rhythm, and whether EEG and ECG changes can forecast apnea events.
+- Directed the study design and its revisions: the move from apnea forecasting alone to
+  apnea-triggered arrhythmia analysis, the choice of open PhysioNet datasets, the requirement
+  that every model be tested on data from other hospitals, and a clinician-facing review tool.
+- Obtained clinical input from a cardiologist and incorporated it: interpreting ventricular
+  ectopy and atrial fibrillation alongside other parameters rather than as stand-alone markers,
+  prioritising apnea prediction and future risk, assessing the importance of each parameter, and
+  stating the limits of pulse oximetry.
+- Initiated a planned integration with OSAForecast, a collaborator's apnea-forecasting project.
+- Reviewed the results, the application and the methods documentation.
+
+**Development.** The software, analyses and documentation were developed with the assistance of
+Claude (Anthropic), an AI coding assistant, under the author's direction. Commits made with the
+assistant are marked as co-authored. All reported results come from running this code on the
+public datasets listed in [SOURCES.md](SOURCES.md).
