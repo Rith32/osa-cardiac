@@ -195,7 +195,8 @@ def apnea_table(res) -> pd.DataFrame | None:
 def page_analyze():
     st.title("Analyze a recording")
     st.caption("Sleep studies (EDF + scoring) get the full apnea-and-heart analysis. ECG-only recordings "
-               "(Holter, PhysioNet) get the heart-rhythm analysis. Everything runs on this computer.")
+               "(Holter, PhysioNet) get the heart-rhythm analysis. Recordings are processed by whichever computer "
+               "runs this app: your own when you start it locally.")
     source, annot = pick_source()
     if not source:
         return
@@ -599,8 +600,9 @@ from neural networks and must be confirmed on the ECG strip.
     st.dataframe(pd.DataFrame(list(FLAG_RULES.items()), columns=["Flag", "Rule"]), hide_index=True,
                  width="stretch")
     st.warning("Research software. Not a medical device and not validated for clinical decisions. "
-               "Do not upload identifiable patient data unless your institution has approved it; "
-               "files stay on this computer.")
+               "Files are processed by the computer running this app. Run it on your own computer for any "
+               "patient data, and only with de-identified data your institution has approved. Never upload "
+               "patient recordings to a copy of this app hosted on the internet.")
 
 
 PAGES = {"Analyze a recording": page_analyze, "Validate on labelled data": page_validate,
