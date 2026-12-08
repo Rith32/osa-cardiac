@@ -1,7 +1,7 @@
 numpy>=1.26
 scipy>=1.11
 pandas>=2.0
-scikit-learn>=1.4
+scikit-learn==1.7.1      # the saved models were trained with this exact version
 matplotlib>=3.8
 wfdb>=4.1
 mne>=1.6

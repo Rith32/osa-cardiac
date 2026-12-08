@@ -1,7 +1,8 @@
 data/
-models/
+models/*_subgroups.csv
 predictions/
 results/
 __pycache__/
 *.pyc
 .DS_Store
+docs/*_Guide.pdf

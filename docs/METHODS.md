@@ -381,6 +381,22 @@ outcome data was available.
   link between hypoxia and the heart-rhythm score; the within-person triggering design is
   unaffected.
 - **Hypopnea subtype.** Challenge 2018 does not split hypopneas into obstructive and central.
+- **SpO2 is pulse oximetry, not arterial saturation.** Oxygen was measured noninvasively by pulse
+  oximetry (labelled "SaO2" in Challenge 2018). This estimates arterial hemoglobin saturation
+  rather than measuring it by blood-gas co-oximetry, and:
+  - is typically accurate only to about ±2–3 points;
+  - degrades at low saturations, with motion and with poor perfusion;
+  - can overestimate saturation in people with darker skin pigmentation;
+  - depends on the device's averaging time, which changes how deep and how frequent
+    desaturations look.
+
+  Desaturation (a ≥4% drop) and T90 are therefore treated as within-recording relative
+  measures, not exact oxygen values. Device and averaging settings should be reported when new
+  data is analysed.
+- **Single markers are nonspecific.** Ventricular ectopy and AF each have many causes,
+  including age, structural heart disease, electrolytes and medications. They are reported
+  alongside apnea, oxygen and heart-rate-variability measures rather than as stand-alone risk
+  markers.
 - **Supraventricular beats.** Detection of S beats is weak on some datasets (DS2 sensitivity
   28%), so S results are exploratory.
 - **Re-run before citing.** The cohort results in `results/cardiac_challenge2018/` were computed
