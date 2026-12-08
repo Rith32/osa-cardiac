@@ -1,0 +1,29 @@
+OSA-Cardiac: how to run it on your computer
+============================================
+
+What it is: research software that analyses overnight sleep studies and ECG recordings for
+nocturnal arrhythmias and their link to sleep apnea. It runs entirely on your computer; no data
+is uploaded anywhere. It is not a medical device and must not be used for patient care.
+
+1. Install Python 3.11, 3.12 or 3.13 from https://www.python.org/downloads/
+   (Windows: tick "Add python.exe to PATH" during installation.)
+
+2. Start the app:
+   - Mac: double-click "start_mac.command".
+     If macOS says it cannot be opened, right-click the file, choose Open, then Open again.
+   - Windows: double-click "start_windows.bat".
+   The first start installs everything (about 5 minutes, needs internet). Later starts take
+   seconds. The app opens in your web browser; keep the black window open while you use it.
+
+3. Things to try:
+   - Analyze a recording > Sample recording > Analyze: a built-in 30-minute ECG with frequent
+     ventricular extra beats.
+   - Analyze a recording > Upload files: your own sleep study (EDF plus its scoring file as XML,
+     CSV or EDF+) or a PhysioNet ECG record (.hea + .dat).
+   - Validate on labelled data: type a PhysioNet database name such as incartdb or svdb. The app
+     downloads it and scores the models against cardiologists' labels.
+   - Model performance and About & limitations: what the models can and cannot do.
+
+Use only recordings you are permitted to analyse; patient data should be de-identified.
+
+Source code and documentation: https://github.com/Rith32/osa-cardiac

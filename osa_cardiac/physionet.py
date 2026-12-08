@@ -20,8 +20,19 @@ def _get(url: str, dest: Path) -> bool:
         return True
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
-    r = subprocess.run(["curl", "-sSfL", "--retry", "3", "-o", str(tmp), url], capture_output=True)
-    if r.returncode != 0:
+    try:
+        # curl uses the system certificate store (python.org builds on macOS often lack one)
+        ok = subprocess.run(["curl", "-sSfL", "--retry", "3", "-o", str(tmp), url],
+                            capture_output=True).returncode == 0
+    except FileNotFoundError:                          # no curl on this computer: use Python
+        import urllib.error
+        import urllib.request
+        try:
+            urllib.request.urlretrieve(url, tmp)
+            ok = True
+        except (urllib.error.URLError, OSError):
+            ok = False
+    if not ok:
         tmp.unlink(missing_ok=True)
         return False
     tmp.rename(dest)

@@ -52,7 +52,8 @@ def _valid_frac(x: np.ndarray) -> float:
 
 def _smooth(x: np.ndarray, sec: float = 3.0) -> np.ndarray:
     k = max(1, int(sec * GRID_HZ))
-    s = pd.Series(x).rolling(k, center=True, min_periods=1).mean().to_numpy()
+    # copy=True: pandas 3 returns a read-only view here, and the next line writes into it
+    s = pd.Series(x).rolling(k, center=True, min_periods=1).mean().to_numpy(copy=True)
     s[~np.isfinite(x)] = np.nan
     return s
 

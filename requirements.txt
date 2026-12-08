@@ -1,7 +1,9 @@
+# CPU-only PyTorch (much smaller; also used by cloud hosts)
+--extra-index-url https://download.pytorch.org/whl/cpu
 numpy>=1.26
 scipy>=1.11
 pandas>=2.0
-scikit-learn==1.7.1      # the saved models were trained with this exact version
+scikit-learn>=1.7.1,<1.8  # the saved models were made with 1.7.1; 1.7.x adds Python 3.14 support
 matplotlib>=3.8
 wfdb>=4.1
 mne>=1.6

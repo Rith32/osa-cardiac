@@ -39,9 +39,14 @@ class OSACardiacModel:
         self.afnet.load_state_dict(torch.load(md / "afnet.pt", map_location="cpu"))
         self.beatnet.to(dev).eval()
         self.afnet.to(dev).eval()
-        self.cardiac = joblib.load(md / "cardiac_response.joblib")
-        self.forecast = joblib.load(md / "apnea_forecast.joblib")
-        self.heart = joblib.load(md / "heart_risk.joblib")
+        # The models were saved with scikit-learn 1.7.1. Loading them under another 1.7.x release warns,
+        # but predictions were checked to be identical (to 1e-15), so that one warning is silenced.
+        import warnings
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=".*Trying to unpickle estimator.*")
+            self.cardiac = joblib.load(md / "cardiac_response.joblib")
+            self.forecast = joblib.load(md / "apnea_forecast.joblib")
+            self.heart = joblib.load(md / "heart_risk.joblib")
 
     # ------------------------------------------------------------------ #
     @staticmethod

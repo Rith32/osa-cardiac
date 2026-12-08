@@ -1,0 +1,12 @@
+Sample record 233 (233.hea, 233.dat, 233.atr)
+
+Source: MIT-BIH Arrhythmia Database, PhysioNet. https://physionet.org/content/mitdb/1.0.0/
+Licence: Open Data Commons Attribution License v1.0.
+
+Moody GB, Mark RG. The impact of the MIT-BIH Arrhythmia Database. IEEE Eng Med Biol Mag
+2001;20(3):45-50. doi:10.1109/51.932724
+
+Goldberger AL, et al. PhysioBank, PhysioToolkit, and PhysioNet. Circulation 2000;101(23):e215-e220.
+doi:10.1161/01.CIR.101.23.e215
+
+Record 233 is in the DS2 half of the database, which was held out from training the beat classifier.

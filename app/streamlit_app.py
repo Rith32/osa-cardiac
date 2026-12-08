@@ -66,8 +66,13 @@ def save_uploads(files) -> Path:
 
 
 def pick_source() -> tuple[str | None, str | None]:
-    mode = st.radio("Recording source", ["Example from our datasets", "Upload files", "File on this computer"],
-                    horizontal=True)
+    mode = st.radio("Recording source", ["Sample recording", "Example from our datasets", "Upload files",
+                                         "File on this computer"], horizontal=True)
+    if mode == "Sample recording":
+        st.caption("Included with the app: MIT-BIH Arrhythmia Database record 233, a 30-minute two-lead ECG with "
+                   "frequent ventricular ectopic beats (PhysioNet, ODC-By licence). It is ECG only, so the sleep "
+                   "apnea parts are skipped. It was held out from model training.")
+        return str(ROOT / "samples" / "233.hea"), None
     if mode == "Example from our datasets":
         recs = [p.stem for p in D.night_files(ROOT / "data" / "cache", "challenge2018")] + \
                [p.stem for p in D.night_files(ROOT / "data" / "cache", "slpdb")]
